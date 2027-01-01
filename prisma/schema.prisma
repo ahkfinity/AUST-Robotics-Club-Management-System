@@ -1,0 +1,356 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================
+// SHARED / CORE TABLES (read/referenced by Administration)
+// =============================================================
+
+model CoreUser {
+  userId          BigInt    @id @default(autoincrement()) @map("user_id")
+  email           String    @unique(map: "uk_core_users_email") @db.VarChar(255)
+  passwordHash    String?   @map("password_hash") @db.VarChar(255)
+  authProvider    String    @default("LOCAL") @map("auth_provider") @db.VarChar(50)
+  status          String    @default("ACTIVE") @db.VarChar(30)
+  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(6)
+  lastLoginAt     DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  member                   CoreMember?
+  userRoles                CoreUserRole[]             @relation("UserRolesUser")
+  assignedUserRoles        CoreUserRole[]             @relation("UserRolesAssignedBy")
+  ownedForms               AdmForm[]
+  formSubmissions          AdmFormSubmission[]
+  applicationReviews       AdmApplicationReview[]
+  applicationStatusChanges AdmApplicationStatusHistory[]
+  createdEmailCampaigns    AdmEmailCampaign[]
+  campaignRecipients       AdmEmailCampaignRecipient[]
+  createdEmailTemplates    InfraEmailTemplate[]
+  emailMessages            InfraEmailMessage[]
+
+  @@map("core_users")
+}
+
+model CoreMember {
+  memberId     BigInt    @id @default(autoincrement()) @map("member_id")
+  userId       BigInt?   @unique(map: "uk_core_members_user") @map("user_id")
+  memberCode   String    @unique(map: "uk_core_members_member_code") @map("member_code") @db.VarChar(100)
+  memberName   String    @map("member_name") @db.VarChar(200)
+  primaryEmail String?   @map("primary_email") @db.VarChar(255)
+  joinedAt     DateTime? @map("joined_at") @db.Date
+  leftAt       DateTime? @map("left_at") @db.Date
+  status       String    @default("ACTIVE") @db.VarChar(30)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user               CoreUser?                   @relation(fields: [userId], references: [userId], onDelete: SetNull)
+  campaignRecipients AdmEmailCampaignRecipient[]
+
+  @@index([status], map: "idx_core_members_status")
+  @@map("core_members")
+}
+
+model CoreRole {
+  roleId      BigInt   @id @default(autoincrement()) @map("role_id")
+  roleKey     String   @unique(map: "uk_core_roles_key") @map("role_key") @db.VarChar(100)
+  roleName    String   @map("role_name") @db.VarChar(150)
+  moduleScope String   @default("GLOBAL") @map("module_scope") @db.VarChar(30)
+  description String?  @db.VarChar(500)
+  status      String   @default("ACTIVE") @db.VarChar(30)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  rolePermissions CoreRolePermission[]
+  userRoles       CoreUserRole[]
+
+  @@map("core_roles")
+}
+
+model CorePermission {
+  permissionId   BigInt   @id @default(autoincrement()) @map("permission_id")
+  permissionKey  String   @unique(map: "uk_core_permissions_key") @map("permission_key") @db.VarChar(150)
+  permissionName String   @map("permission_name") @db.VarChar(200)
+  moduleScope    String   @default("GLOBAL") @map("module_scope") @db.VarChar(30)
+  description    String?  @db.VarChar(500)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  rolePermissions CoreRolePermission[]
+
+  @@map("core_permissions")
+}
+
+model CoreRolePermission {
+  rolePermissionId BigInt   @id @default(autoincrement()) @map("role_permission_id")
+  roleId           BigInt   @map("role_id")
+  permissionId     BigInt   @map("permission_id")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  role       CoreRole       @relation(fields: [roleId], references: [roleId], onDelete: Cascade)
+  permission CorePermission @relation(fields: [permissionId], references: [permissionId], onDelete: Cascade)
+
+  @@unique([roleId, permissionId], map: "uk_core_role_permissions")
+  @@map("core_role_permissions")
+}
+
+model CoreUserRole {
+  userRoleId       BigInt    @id @default(autoincrement()) @map("user_role_id")
+  userId           BigInt    @map("user_id")
+  roleId           BigInt    @map("role_id")
+  scopeModule      String?   @map("scope_module") @db.VarChar(30)
+  scopeEntityId    BigInt?   @map("scope_entity_id")
+  assignedByUserId BigInt?   @map("assigned_by_user_id")
+  assignedAt       DateTime  @default(now()) @map("assigned_at") @db.Timestamptz(6)
+  expiresAt        DateTime? @map("expires_at") @db.Timestamptz(6)
+  status           String    @default("ACTIVE") @db.VarChar(30)
+
+  user       CoreUser  @relation("UserRolesUser", fields: [userId], references: [userId], onDelete: Cascade)
+  role       CoreRole  @relation(fields: [roleId], references: [roleId], onDelete: Cascade)
+  assignedBy CoreUser? @relation("UserRolesAssignedBy", fields: [assignedByUserId], references: [userId], onDelete: SetNull)
+
+  @@unique([userId, roleId, scopeModule, scopeEntityId], map: "uk_core_user_roles_scope")
+  @@index([userId], map: "idx_core_user_roles_user")
+  @@index([roleId], map: "idx_core_user_roles_role")
+  @@map("core_user_roles")
+}
+
+model InfraEmailTemplate {
+  templateId      BigInt   @id @default(autoincrement()) @map("template_id")
+  templateKey     String   @map("template_key") @db.VarChar(120)
+  name            String   @db.VarChar(200)
+  moduleScope     String   @map("module_scope") @db.VarChar(30)
+  subjectTemplate String   @map("subject_template") @db.VarChar(500)
+  bodyHtml        String?  @map("body_html") @db.Text
+  bodyText        String?  @map("body_text") @db.Text
+  variablesSchema Json?    @map("variables_schema") @db.JsonB
+  versionNo       Int      @default(1) @map("version_no")
+  status          String   @default("ACTIVE") @db.VarChar(30)
+  createdByUserId BigInt?  @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  createdBy      CoreUser?           @relation(fields: [createdByUserId], references: [userId], onDelete: SetNull)
+  emailMessages  InfraEmailMessage[]
+  emailCampaigns AdmEmailCampaign[]
+
+  @@unique([templateKey, versionNo], map: "uk_infra_email_templates_key_version")
+  @@map("infra_email_templates")
+}
+
+model InfraEmailMessage {
+  messageId        BigInt    @id @default(autoincrement()) @map("message_id")
+  templateId       BigInt?   @map("template_id")
+  recipientUserId  BigInt?   @map("recipient_user_id")
+  toEmail          String    @map("to_email") @db.VarChar(255)
+  ccJson           Json?     @map("cc_json") @db.JsonB
+  bccJson          Json?     @map("bcc_json") @db.JsonB
+  subject          String    @db.VarChar(500)
+  bodyHtml         String?   @map("body_html") @db.Text
+  bodyText         String?   @map("body_text") @db.Text
+  sourceModule     String    @map("source_module") @db.VarChar(30)
+  sourceEntityType String?   @map("source_entity_type") @db.VarChar(100)
+  sourceEntityId   BigInt?   @map("source_entity_id")
+  status           String    @default("QUEUED") @db.VarChar(30)
+  queuedAt         DateTime? @map("queued_at") @db.Timestamptz(6)
+  sentAt           DateTime? @map("sent_at") @db.Timestamptz(6)
+  failedAt         DateTime? @map("failed_at") @db.Timestamptz(6)
+  lastError        String?   @map("last_error") @db.Text
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  template           InfraEmailTemplate?         @relation(fields: [templateId], references: [templateId], onDelete: SetNull)
+  recipientUser      CoreUser?                   @relation(fields: [recipientUserId], references: [userId], onDelete: SetNull)
+  campaignRecipients AdmEmailCampaignRecipient[]
+
+  @@index([status], map: "idx_infra_email_messages_status")
+  @@index([recipientUserId], map: "idx_infra_email_messages_recipient")
+  @@index([sourceModule, sourceEntityType, sourceEntityId], map: "idx_infra_email_messages_source")
+  @@map("infra_email_messages")
+}
+
+// =============================================================
+// ADMINISTRATION MODULE — TASK 3 & TASK 7b TABLES
+// =============================================================
+
+model AdmForm {
+  formId          BigInt    @id @default(autoincrement()) @map("form_id")
+  formKey         String    @unique(map: "uk_adm_forms_key") @map("form_key") @db.VarChar(120)
+  formName        String    @map("form_name") @db.VarChar(255)
+  formDescription String?   @map("form_description") @db.Text
+  formType        String    @map("form_type") @db.VarChar(80)
+  openingTime     DateTime? @map("opening_time") @db.Timestamptz(6)
+  closingTime     DateTime? @map("closing_time") @db.Timestamptz(6)
+  ownerUserId     BigInt    @map("owner_user_id")
+  status          String    @default("DRAFT") @db.VarChar(30)
+  settings        Json?     @db.JsonB
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner       CoreUser            @relation(fields: [ownerUserId], references: [userId], onDelete: Restrict)
+  fields      AdmFormField[]
+  submissions AdmFormSubmission[]
+  campaigns   AdmEmailCampaign[]
+
+  @@index([status], map: "idx_adm_forms_status")
+  @@index([formType], map: "idx_adm_forms_type")
+  @@map("adm_forms")
+}
+
+model AdmFormField {
+  fieldId        BigInt   @id @default(autoincrement()) @map("field_id")
+  formId         BigInt   @map("form_id")
+  fieldKey       String   @map("field_key") @db.VarChar(120)
+  label          String   @db.VarChar(255)
+  fieldType      String   @map("field_type") @db.VarChar(50)
+  validationRule Json?    @map("validation_rule") @db.JsonB
+  sortOrder      Int      @default(0) @map("sort_order")
+  visibility     String   @default("VISIBLE") @db.VarChar(30)
+  requiredFlag   Boolean  @default(false) @map("required_flag")
+  status         String   @default("ACTIVE") @db.VarChar(30)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  form    AdmForm         @relation(fields: [formId], references: [formId], onDelete: Restrict)
+  answers AdmFormAnswer[]
+
+  @@unique([formId, fieldKey], map: "uk_adm_form_fields_key")
+  @@index([formId, sortOrder], map: "idx_adm_form_fields_sort")
+  @@map("adm_form_fields")
+}
+
+model AdmFormSubmission {
+  submissionId           BigInt    @id @default(autoincrement()) @map("submission_id")
+  formId                 BigInt    @map("form_id")
+  applicantUserId        BigInt?   @map("applicant_user_id")
+  submissionNumber       String    @unique(map: "uk_adm_form_submissions_number") @map("submission_number") @db.VarChar(120)
+  applicantNameSnapshot  String?   @map("applicant_name_snapshot") @db.VarChar(200)
+  applicantEmailSnapshot String?   @map("applicant_email_snapshot") @db.VarChar(255)
+  status                 String    @default("DRAFT") @db.VarChar(30)
+  submittedAt            DateTime? @map("submitted_at") @db.Timestamptz(6)
+  withdrawnAt            DateTime? @map("withdrawn_at") @db.Timestamptz(6)
+  reviewedAt             DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  form               AdmForm                       @relation(fields: [formId], references: [formId], onDelete: Restrict)
+  applicantUser      CoreUser?                     @relation(fields: [applicantUserId], references: [userId], onDelete: SetNull)
+  answers            AdmFormAnswer[]
+  reviews            AdmApplicationReview[]
+  statusHistory      AdmApplicationStatusHistory[]
+  campaignRecipients AdmEmailCampaignRecipient[]
+
+  @@index([formId, status], map: "idx_adm_form_submissions_form_status")
+  @@index([applicantUserId], map: "idx_adm_form_submissions_applicant")
+  @@map("adm_form_submissions")
+}
+
+model AdmFormAnswer {
+  answerId           BigInt    @id @default(autoincrement()) @map("answer_id")
+  submissionId       BigInt    @map("submission_id")
+  fieldId            BigInt    @map("field_id")
+  valueText          String?   @map("value_text") @db.Text
+  valueNumber        Decimal?  @map("value_number") @db.Decimal(18, 4)
+  valueDate          DateTime? @map("value_date") @db.Date
+  valueJson          Json?     @map("value_json") @db.JsonB
+  fileId             BigInt?   @map("file_id")
+  fieldKeySnapshot   String    @map("field_key_snapshot") @db.VarChar(120)
+  fieldLabelSnapshot String    @map("field_label_snapshot") @db.VarChar(255)
+  fieldTypeSnapshot  String    @map("field_type_snapshot") @db.VarChar(50)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  submission AdmFormSubmission @relation(fields: [submissionId], references: [submissionId], onDelete: Restrict)
+  field      AdmFormField      @relation(fields: [fieldId], references: [fieldId], onDelete: Restrict)
+
+  @@unique([submissionId, fieldId], map: "uk_adm_form_answers")
+  @@index([fieldId], map: "idx_adm_form_answers_field")
+  @@map("adm_form_answers")
+}
+
+model AdmApplicationReview {
+  applicationReviewId BigInt   @id @default(autoincrement()) @map("application_review_id")
+  submissionId        BigInt   @map("submission_id")
+  reviewerUserId      BigInt   @map("reviewer_user_id")
+  selectionStatus     String   @map("selection_status") @db.VarChar(30)
+  remarks             String?  @db.Text
+  reviewedAt          DateTime @default(now()) @map("reviewed_at") @db.Timestamptz(6)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  submission AdmFormSubmission @relation(fields: [submissionId], references: [submissionId], onDelete: Restrict)
+  reviewer   CoreUser          @relation(fields: [reviewerUserId], references: [userId], onDelete: Restrict)
+
+  @@index([submissionId], map: "idx_adm_application_reviews_submission")
+  @@index([reviewerUserId], map: "idx_adm_application_reviews_reviewer")
+  @@map("adm_application_reviews")
+}
+
+model AdmApplicationStatusHistory {
+  applicationStatusHistoryId BigInt   @id @default(autoincrement()) @map("application_status_history_id")
+  submissionId               BigInt   @map("submission_id")
+  fromStatus                 String?  @map("from_status") @db.VarChar(30)
+  toStatus                   String   @map("to_status") @db.VarChar(30)
+  changedByUserId            BigInt?  @map("changed_by_user_id")
+  reason                     String?  @db.VarChar(500)
+  createdAt                  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  submission AdmFormSubmission @relation(fields: [submissionId], references: [submissionId], onDelete: Restrict)
+  changedBy  CoreUser?         @relation(fields: [changedByUserId], references: [userId], onDelete: SetNull)
+
+  @@index([submissionId], map: "idx_adm_application_status_history_submission")
+  @@map("adm_application_status_history")
+}
+
+model AdmEmailCampaign {
+  emailCampaignId  BigInt    @id @default(autoincrement()) @map("email_campaign_id")
+  campaignName     String    @map("campaign_name") @db.VarChar(255)
+  campaignType     String    @map("campaign_type") @db.VarChar(80)
+  formId           BigInt?   @map("form_id")
+  templateId       BigInt?   @map("template_id")
+  createdByUserId  BigInt    @map("created_by_user_id")
+  targetDefinition Json?     @map("target_definition") @db.JsonB
+  status           String    @default("DRAFT") @db.VarChar(30)
+  scheduledAt      DateTime? @map("scheduled_at") @db.Timestamptz(6)
+  startedAt        DateTime? @map("started_at") @db.Timestamptz(6)
+  completedAt      DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  form       AdmForm?                    @relation(fields: [formId], references: [formId], onDelete: SetNull)
+  template   InfraEmailTemplate?         @relation(fields: [templateId], references: [templateId], onDelete: SetNull)
+  createdBy  CoreUser                    @relation(fields: [createdByUserId], references: [userId], onDelete: Restrict)
+  recipients AdmEmailCampaignRecipient[]
+
+  @@index([status], map: "idx_adm_email_campaigns_status")
+  @@index([formId], map: "idx_adm_email_campaigns_form")
+  @@map("adm_email_campaigns")
+}
+
+model AdmEmailCampaignRecipient {
+  campaignRecipientId BigInt   @id @default(autoincrement()) @map("campaign_recipient_id")
+  emailCampaignId     BigInt   @map("email_campaign_id")
+  userId              BigInt?  @map("user_id")
+  memberId            BigInt?  @map("member_id")
+  submissionId        BigInt?  @map("submission_id")
+  messageId           BigInt?  @map("message_id")
+  recipientName       String?  @map("recipient_name") @db.VarChar(200)
+  recipientEmail      String   @map("recipient_email") @db.VarChar(255)
+  status              String   @default("PENDING") @db.VarChar(30)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  campaign   AdmEmailCampaign   @relation(fields: [emailCampaignId], references: [emailCampaignId], onDelete: Restrict)
+  user       CoreUser?          @relation(fields: [userId], references: [userId], onDelete: SetNull)
+  member     CoreMember?        @relation(fields: [memberId], references: [memberId], onDelete: SetNull)
+  submission AdmFormSubmission? @relation(fields: [submissionId], references: [submissionId], onDelete: SetNull)
+  message    InfraEmailMessage? @relation(fields: [messageId], references: [messageId], onDelete: SetNull)
+
+  @@unique([emailCampaignId, recipientEmail], map: "uk_adm_campaign_recipient_email")
+  @@index([emailCampaignId, status], map: "idx_adm_campaign_recipients_status")
+  @@map("adm_email_campaign_recipients")
+}
